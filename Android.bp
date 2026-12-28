@@ -36,7 +36,6 @@ android_app {
         "androidx.lifecycle_lifecycle-viewmodel-ktx",
         "com.crdroid.apps.resources",
         "kotlinx-coroutines-android",
-        "lottie",
     ],
 
     optimize: {

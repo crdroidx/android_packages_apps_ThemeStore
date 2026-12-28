@@ -36,16 +36,6 @@
             android:exported="false" />
 
         <activity
-            android:name=".clock.ClockStyleActivity"
-            android:label="@string/themestore_clock_title"
-            android:exported="false" />
-
-        <activity
-            android:name=".clock.ClockBrowseActivity"
-            android:label="@string/themestore_clock_title"
-            android:exported="false" />
-
-        <activity
             android:name=".signal.SignalIconsActivity"
             android:label="@string/themestore_signal_title"
             android:exported="false" />
