@@ -100,8 +100,19 @@ internal class OverlayCatalog(private val style: OverlayStyle) {
         val size get() = apks.sumOf { it.size }
     }
 
-    fun fetch(): List<Entry> {
+    fun fetch(index: File): List<Entry> {
         val bytes = ThemesRepo.fetchBytes(dir + style.catalog + ".json", MAX_INDEX_BYTES)
+        return parse(bytes).also { ThemesRepo.saveIndex(bytes, index) }
+    }
+
+    fun saved(index: File): List<Entry>? {
+        if (!index.isFile) return null
+        return runCatching { parse(index.readBytes()) }
+            .onFailure { Log.w(TAG, "Saved catalog unreadable", it) }
+            .getOrNull()
+    }
+
+    private fun parse(bytes: ByteArray): List<Entry> {
         val json = JSONObject(String(bytes, Charsets.UTF_8))
         if (json.optInt("version", 0) > SUPPORTED_VERSION) {
             Log.w(TAG, "Catalog version ${json.optInt("version")} is newer than this build")
@@ -202,6 +213,7 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
     private val themeUtils = ThemeUtils.getInstance(this.context)
     private val previewDir = File(this.context.cacheDir, style.id + "_previews")
     private val downloadDir = File(this.context.filesDir, style.id + "_downloads")
+    private val catalogFile = File(this.context.filesDir, style.id + "_catalog.json")
 
     // The target as shipped, without any enabled overlay.
     private val baseResources: Resources by lazy {
@@ -215,7 +227,9 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
         }
     }
 
-    fun fetchCatalog(): List<OverlayCatalog.Entry> = catalog.fetch()
+    fun fetchCatalog(): List<OverlayCatalog.Entry> = catalog.fetch(catalogFile)
+
+    fun savedCatalog(): List<OverlayCatalog.Entry>? = catalog.saved(catalogFile)
 
     fun installed(): List<String> =
         themeUtils.getOverlayPackagesForCategory(main.category, main.target)
@@ -538,6 +552,8 @@ abstract class OverlayStyleViewModel(
     private val repo = OverlayRepository(application, style)
     private val previews = Collections.synchronizedMap(HashMap<String, List<ImageBitmap>?>())
     private var catalog: List<OverlayCatalog.Entry>? = null
+    // False while only the catalog saved by an earlier visit is known.
+    private var catalogFetched = false
 
     internal var applied by mutableStateOf(repo.defaultKey)
         private set
@@ -559,9 +575,13 @@ abstract class OverlayStyleViewModel(
 
     fun refresh(reloadCatalog: Boolean = false) {
         viewModelScope.launch {
+            if (catalog == null) {
+                catalog = withContext(Dispatchers.IO) { repo.savedCatalog() }
+            }
             rebuild()
-            if (catalog == null || reloadCatalog) {
+            if (!catalogFetched || reloadCatalog) {
                 loading = true
+                loadPreviews()
                 val fetched = withContext(Dispatchers.IO) {
                     runCatching { repo.fetchCatalog() }
                         .onFailure { Log.w(TAG, "Catalog unavailable", it) }
@@ -570,6 +590,7 @@ abstract class OverlayStyleViewModel(
                 catalogFailed = fetched == null
                 if (fetched != null) {
                     catalog = fetched
+                    catalogFetched = true
                     withContext(Dispatchers.IO) { repo.deleteStaleApks(fetched) }
                 }
                 loading = false
@@ -581,6 +602,7 @@ abstract class OverlayStyleViewModel(
 
     private suspend fun rebuild() {
         val entries = catalog.orEmpty()
+        val fetched = catalogFetched
         val byPackage = entries.associateBy { it.packageName }
         val (current, list, online) = withContext(Dispatchers.IO) {
             val list = repo.installed().map { pkg ->
@@ -592,7 +614,8 @@ abstract class OverlayStyleViewModel(
                     installed = true,
                     removable = repo.isRemovable(pkg),
                     entry = entry,
-                    updatable = entry != null && repo.isOutdated(entry),
+                    updatable = entry != null && repo.isOutdated(entry) &&
+                        (fetched || repo.isDownloaded(entry)),
                     downloaded = false,
                 )
             }
@@ -608,7 +631,7 @@ abstract class OverlayStyleViewModel(
                     updatable = false,
                     downloaded = repo.isDownloaded(entry),
                 )
-            }.sortedByDescending { it.downloaded }
+            }.filter { fetched || it.downloaded }.sortedByDescending { it.downloaded }
             Triple(repo.applied(), list, online)
         }
         applied = current

@@ -5,6 +5,7 @@
 
 package com.crdroid.themestore.util
 
+import android.util.Log
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
@@ -16,6 +17,7 @@ import java.security.MessageDigest
 
 internal object ThemesRepo {
 
+    private const val TAG = "ThemesRepo"
     private const val BASE_URL =
         "https://raw.githubusercontent.com/crdroidandroid/android_vendor_themes/17.0/"
     private const val CONNECT_TIMEOUT_MS = 15_000
@@ -42,6 +44,17 @@ internal object ThemesRepo {
                 out.write(buffer, 0, read)
             }
             out.toByteArray()
+        }
+    }
+
+    fun saveIndex(bytes: ByteArray, target: File) {
+        val temp = File(target.parentFile, "${target.name}.tmp")
+        runCatching {
+            temp.writeBytes(bytes)
+            check(temp.renameTo(target)) { "Can't move ${temp.name}" }
+        }.onFailure {
+            Log.w(TAG, "Can't save ${target.name}", it)
+            temp.delete()
         }
     }
 

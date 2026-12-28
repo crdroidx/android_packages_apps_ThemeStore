@@ -166,19 +166,23 @@ private fun OverlayStyleScreen(vm: OverlayStyleViewModel) {
 
         Spacer(Modifier.height(24.dp))
         SectionLabel(stringResource(R.string.themestore_available_section))
-        when {
-            vm.loading && vm.available.isEmpty() -> LoadingBox(Modifier.padding(vertical = 48.dp))
-            vm.catalogFailed -> CatalogErrorCard(
+        val loading = vm.loading && vm.available.isEmpty()
+        if (vm.catalogFailed && !loading) {
+            CatalogErrorCard(
                 enabled = busy == null,
                 onRetry = { vm.refresh(reloadCatalog = true) },
             )
-            vm.available.isEmpty() -> Text(
+            if (vm.available.isNotEmpty()) Spacer(Modifier.height(8.dp))
+        }
+        when {
+            loading -> LoadingBox(Modifier.padding(vertical = 48.dp))
+            vm.available.isEmpty() && !vm.catalogFailed -> Text(
                 text = stringResource(R.string.themestore_all_installed),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
-            else -> StyleGrid(
+            vm.available.isNotEmpty() -> StyleGrid(
                 options = vm.available,
                 applied = vm.applied,
                 busyKey = busy?.key,

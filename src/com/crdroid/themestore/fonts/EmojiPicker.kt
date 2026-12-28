@@ -105,8 +105,20 @@ internal object EmojiCatalog {
         val preview: String?,
     )
 
-    fun fetch(): List<Entry> {
-        val json = JSONObject(String(ThemesRepo.fetchBytes(DIR + INDEX, MAX_INDEX_BYTES), Charsets.UTF_8))
+    fun fetch(index: File): List<Entry> {
+        val bytes = ThemesRepo.fetchBytes(DIR + INDEX, MAX_INDEX_BYTES)
+        return parse(bytes).also { ThemesRepo.saveIndex(bytes, index) }
+    }
+
+    fun saved(index: File): List<Entry> {
+        if (!index.isFile) return emptyList()
+        return runCatching { parse(index.readBytes()) }
+            .onFailure { Log.w(TAG, "Saved catalog unreadable", it) }
+            .getOrDefault(emptyList())
+    }
+
+    private fun parse(bytes: ByteArray): List<Entry> {
+        val json = JSONObject(String(bytes, Charsets.UTF_8))
         if (json.optInt("version", 0) > SUPPORTED_VERSION) {
             Log.w(TAG, "Catalog version ${json.optInt("version")} is newer than this build")
         }
@@ -193,11 +205,12 @@ internal class EmojiRepository(context: Context) {
         File(STOCK_EMOJI).takeIf { it.isFile }?.let { fileTypeface(it) }
 
     private val downloadDir = File(this.context.filesDir, DOWNLOAD_DIR)
+    private val catalogFile = File(this.context.filesDir, CATALOG_FILE)
 
     fun catalog(reload: Boolean = false): List<EmojiOption> {
         val entries = cachedCatalog?.takeUnless { reload } ?: run {
             val previewDir = File(context.cacheDir, PREVIEW_DIR)
-            EmojiCatalog.fetch()
+            EmojiCatalog.fetch(catalogFile)
                 .map { it to EmojiCatalog.preview(it, previewDir) }
                 .also {
                     cachedCatalog = it
@@ -205,19 +218,26 @@ internal class EmojiRepository(context: Context) {
                 }
         }
         return entries
-            .map { (entry, preview) ->
-                val local = localFile(entry)
-                EmojiOption(
-                    key = entry.id,
-                    label = entry.name,
-                    typeface = local?.let { typeface(it) },
-                    preview = preview,
-                    sizeBytes = entry.size,
-                    entry = entry,
-                    downloaded = local != null,
-                )
-            }
+            .map { (entry, preview) -> option(entry, preview) }
             .sortedBy { it.label.lowercase() }
+    }
+
+    fun downloaded(): List<EmojiOption> = EmojiCatalog.saved(catalogFile)
+        .map { option(it, preview = null) }
+        .filter { it.downloaded }
+        .sortedBy { it.label.lowercase() }
+
+    private fun option(entry: EmojiCatalog.Entry, preview: File?): EmojiOption {
+        val local = localFile(entry)
+        return EmojiOption(
+            key = entry.id,
+            label = entry.name,
+            typeface = local?.let { typeface(it) },
+            preview = preview,
+            sizeBytes = entry.size,
+            entry = entry,
+            downloaded = local != null,
+        )
     }
 
     fun download(entry: EmojiCatalog.Entry, onProgress: (Float) -> Unit): Int {
@@ -405,6 +425,7 @@ internal class EmojiRepository(context: Context) {
 
         private const val PREVIEW_DIR = "emoji_previews"
         private const val DOWNLOAD_DIR = "emoji_downloads"
+        private const val CATALOG_FILE = "emoji_catalog.json"
         private const val HASH_SUFFIX = ".sha256"
         private const val DOWNLOAD_PREFS = "emoji_downloads"
         private const val KEY_INSTALLED_ID = "installed_id"
@@ -543,7 +564,7 @@ class EmojiPickerViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 val custom = key == EmojiRepository.CUSTOM_KEY
                 val activeTypeface = active?.let { repo.typeface(it) }
-                val catalogOptions = catalog.getOrDefault(emptyList()).map {
+                val catalogOptions = catalog.getOrElse { repo.downloaded() }.map {
                     if (it.key == key && it.typeface == null) it.copy(typeface = activeTypeface)
                     else it
                 }
