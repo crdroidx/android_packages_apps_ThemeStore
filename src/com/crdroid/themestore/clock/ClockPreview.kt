@@ -48,10 +48,12 @@ private const val TAG = "ClockPreview"
 internal fun ClockPreview(settings: ClockSettings?, large: Boolean, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val radius = with(LocalDensity.current) { 24.dp.toPx() }
-    val aspect = remember(context) {
-        val bounds = context.getSystemService(WindowManager::class.java)!!
-            .maximumWindowMetrics.bounds
-        bounds.width() / bounds.height().toFloat()
+    // Phones use their lock screen in portrait, whichever way this page is turned.
+    val portrait = isPhone()
+    val aspect = remember(context, portrait) {
+        val bounds = context.screenBounds()
+        val ratio = bounds.width() / bounds.height().toFloat()
+        if (portrait && ratio > 1f) 1f / ratio else ratio
     }
     val view = remember(context) { PreviewSurface(context).apply { setCornerRadius(radius) } }
     val session = remember(context) { PreviewSession(context.applicationContext) }
@@ -69,7 +71,7 @@ internal fun ClockPreview(settings: ClockSettings?, large: Boolean, modifier: Mo
             view.drawBackground(wallpaper.bitmap)
             snapshotFlow { request }.filterNotNull().distinctUntilChanged().collect { clock ->
                 withContext(Dispatchers.IO) {
-                    session.open(token, displayId, size, clock, wallpaper.colors)
+                    session.open(token, displayId, size, portrait, clock, wallpaper.colors)
                 }?.let {
                     view.setChildSurfacePackage(it)
                     session.showClock(showLarge)
@@ -86,6 +88,16 @@ internal fun ClockPreview(settings: ClockSettings?, large: Boolean, modifier: Mo
         modifier = modifier.aspectRatio(aspect, matchHeightConstraintsFirst = true),
     )
 }
+
+// Looks at the whole screen, as the window can be smaller.
+@Composable
+internal fun isPhone(): Boolean {
+    val bounds = LocalContext.current.screenBounds()
+    return with(LocalDensity.current) { minOf(bounds.width(), bounds.height()).toDp() < 600.dp }
+}
+
+private fun Context.screenBounds(): Rect =
+    getSystemService(WindowManager::class.java)!!.maximumWindowMetrics.bounds
 
 private class PreviewSurface(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
     // Null while there is no surface, such as in the background.
@@ -135,6 +147,7 @@ private class PreviewSession(private val context: Context) {
         token: IBinder,
         displayId: Int,
         size: Size,
+        portrait: Boolean,
         clock: ClockSettings,
         colors: WallpaperColors?,
     ): SurfacePackage? = try {
@@ -143,6 +156,7 @@ private class PreviewSession(private val context: Context) {
             putInt("display_id", displayId)
             putInt("width", size.width)
             putInt("height", size.height)
+            putBoolean("force_portrait", portrait)
             // This clock needs assets only Wallpaper & style has.
             if (clock.clockId != CLOCK_ATLAS) {
                 putString("clock_id", clock.clockId)

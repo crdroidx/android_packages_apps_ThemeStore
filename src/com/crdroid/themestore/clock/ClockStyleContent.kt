@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
@@ -63,7 +64,9 @@ internal fun ClockStyleContent(vm: ClockStyleViewModel) {
             // The preview stays in sight while the options scroll.
             if (maxWidth > height) {
                 Row(Modifier.fillMaxSize()) {
-                    PreviewPane(vm, height - 120.dp, Modifier.weight(0.45f).fillMaxHeight())
+                    val pane = Modifier.weight(0.45f).fillMaxHeight()
+                    if (isPhone()) WidePreviewPane(vm, pane)
+                    else PreviewPane(vm, height - 120.dp, pane)
                     ClockOptions(vm, Modifier.weight(0.55f))
                 }
             } else {
@@ -79,9 +82,7 @@ internal fun ClockStyleContent(vm: ClockStyleViewModel) {
 
 @Composable
 private fun PreviewPane(vm: ClockStyleViewModel, height: Dp, modifier: Modifier) {
-    val dynamicSize = vm.settings?.dynamicSize ?: true
-    var large by rememberSaveable { mutableStateOf(true) }
-    val showLarge = large && dynamicSize
+    val size = rememberPreviewSize(vm)
     Column(
         modifier = modifier.padding(horizontal = PreferenceDimens.ScreenInset, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -89,38 +90,81 @@ private fun PreviewPane(vm: ClockStyleViewModel, height: Dp, modifier: Modifier)
     ) {
         ClockPreview(
             settings = vm.settings,
-            large = showLarge,
-            modifier = Modifier.height(height.coerceAtLeast(120.dp)),
+            large = size.showLarge,
+            modifier = Modifier.heightIn(max = height.coerceAtLeast(120.dp)),
         )
-        Text(
-            text = when {
-                vm.settings == null -> ""
-                else -> vm.current?.label ?: stringResource(R.string.themestore_clock_other)
-            },
-            style = MaterialTheme.typography.titleMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        ActionRow(
-            actions = listOf(
-                ActionItem(
-                    text = stringResource(R.string.themestore_clock_preview_large),
-                    icon = Icons.Rounded.Fullscreen,
-                    enabled = dynamicSize,
-                    selected = showLarge,
-                    onClick = { large = true },
-                ),
-                ActionItem(
-                    text = stringResource(R.string.themestore_clock_preview_small),
-                    icon = Icons.Rounded.FullscreenExit,
-                    selected = !showLarge,
-                    onClick = { large = false },
-                ),
-            ),
-            modifier = Modifier.widthIn(max = 360.dp),
-        )
+        ClockName(vm)
+        ActionRow(actions = sizeActions(size), modifier = Modifier.widthIn(max = 360.dp))
     }
 }
+
+// Gives the preview the full height, with its controls next to it.
+@Composable
+private fun WidePreviewPane(vm: ClockStyleViewModel, modifier: Modifier) {
+    val size = rememberPreviewSize(vm)
+    Row(
+        modifier = modifier.padding(horizontal = PreferenceDimens.ScreenInset, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ClockPreview(
+            settings = vm.settings,
+            large = size.showLarge,
+            modifier = Modifier.fillMaxHeight(),
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ClockName(vm)
+            sizeActions(size).forEach { ActionRow(actions = listOf(it)) }
+        }
+    }
+}
+
+private class PreviewSize(
+    val dynamic: Boolean,
+    val showLarge: Boolean,
+    val setLarge: (Boolean) -> Unit,
+)
+
+@Composable
+private fun rememberPreviewSize(vm: ClockStyleViewModel): PreviewSize {
+    val dynamic = vm.settings?.dynamicSize ?: true
+    var large by rememberSaveable { mutableStateOf(true) }
+    return PreviewSize(dynamic, large && dynamic) { large = it }
+}
+
+@Composable
+private fun ClockName(vm: ClockStyleViewModel) {
+    Text(
+        text = when {
+            vm.settings == null -> ""
+            else -> vm.current?.label ?: stringResource(R.string.themestore_clock_other)
+        },
+        style = MaterialTheme.typography.titleMedium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+private fun sizeActions(size: PreviewSize) = listOf(
+    ActionItem(
+        text = stringResource(R.string.themestore_clock_preview_large),
+        icon = Icons.Rounded.Fullscreen,
+        enabled = size.dynamic,
+        selected = size.showLarge,
+        onClick = { size.setLarge(true) },
+    ),
+    ActionItem(
+        text = stringResource(R.string.themestore_clock_preview_small),
+        icon = Icons.Rounded.FullscreenExit,
+        selected = !size.showLarge,
+        onClick = { size.setLarge(false) },
+    ),
+)
 
 @Composable
 private fun ClockOptions(vm: ClockStyleViewModel, modifier: Modifier) {
