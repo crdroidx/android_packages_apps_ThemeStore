@@ -1,6 +1,6 @@
 <img src="./ic_launcher.svg" width="48" alt="Theme Store icon"> Theme Store
 =========
-Theme Store by crDroid Team brings fonts, emoji and system styles together in one place,
+Theme Store by crDroid Team brings fonts, emoji, clocks and system styles together in one place,
 built with Material 3 Expressive.
 
 Most styles come from the [crDroid Theme Repository][1], so new ones arrive without a system
@@ -13,6 +13,7 @@ Features
   Google Fonts, previewed in full before installing
 - **Emoji** styles from the repository or your own emoji font, with a reset for apps that ship
   their own emoji
+- **Lock screen clocks** with size, font and color options and a live preview of the lock screen
 - **Icon packs** for quick settings, the status bar and Settings
 - **Status bar icons**: signal and Wi-Fi icon styles and battery icon themes
 - **Charging animations** shown when the device is plugged in
@@ -27,7 +28,7 @@ Building
 ---------
 Theme Store is built as part of crDroid with `Android.bp`. It is a privileged system app
 (`com.crdroid.themestore`), signed with the platform key, and is opened from crDroid Settings.
-It installs styles as runtime resource overlays and needs crDroid's framework support to apply
+It installs most styles as runtime resource overlays and needs crDroid's framework support to apply
 them.
 
 To add content, see the [crDroid Theme Repository][1].

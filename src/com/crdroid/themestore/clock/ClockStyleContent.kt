@@ -1,0 +1,204 @@
+/*
+ * SPDX-FileCopyrightText: crDroid Android Project
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+package com.crdroid.themestore.clock
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.crdroid.themestore.R
+import com.crdroid.themestore.overlay.AvailableStyles
+import com.crdroid.themestore.overlay.InstalledStyles
+import com.crdroid.themestore.overlay.OverlayStyleScope
+import com.crdroid.themestore.overlay.RemoveCurrentStyle
+import com.crdroid.themestore.overlay.StyleProgress
+import com.crdroid.themestore.ui.ActionItem
+import com.crdroid.themestore.ui.ActionRow
+import com.crdroid.themestore.ui.ColorPickerDialog
+import com.crdroid.themestore.ui.FooterPreference
+import com.crdroid.themestore.ui.Preference
+import com.crdroid.themestore.ui.PreferenceDimens
+import com.crdroid.themestore.ui.PreferenceGroup
+import com.crdroid.themestore.ui.PreferenceScreen
+import com.crdroid.themestore.ui.SliderPreference
+import com.crdroid.themestore.ui.Swatch
+import com.crdroid.themestore.ui.SwitchPreference
+import kotlin.math.roundToInt
+
+private const val AXIS_WEIGHT = "wght"
+private const val AXIS_WIDTH = "wdth"
+
+@Composable
+internal fun ClockStyleContent(vm: ClockStyleViewModel) {
+    OverlayStyleScope(vm) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val height = maxHeight
+            // The preview stays in sight while the options scroll.
+            if (maxWidth > height) {
+                Row(Modifier.fillMaxSize()) {
+                    PreviewPane(vm, height - 120.dp, Modifier.weight(0.45f).fillMaxHeight())
+                    ClockOptions(vm, Modifier.weight(0.55f))
+                }
+            } else {
+                Column(Modifier.fillMaxSize()) {
+                    PreviewPane(vm, (height * 0.42f).coerceIn(200.dp, 480.dp),
+                        Modifier.fillMaxWidth())
+                    ClockOptions(vm, Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewPane(vm: ClockStyleViewModel, height: Dp, modifier: Modifier) {
+    val dynamicSize = vm.settings?.dynamicSize ?: true
+    var large by rememberSaveable { mutableStateOf(true) }
+    val showLarge = large && dynamicSize
+    Column(
+        modifier = modifier.padding(horizontal = PreferenceDimens.ScreenInset, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+    ) {
+        ClockPreview(
+            settings = vm.settings,
+            large = showLarge,
+            modifier = Modifier.height(height.coerceAtLeast(120.dp)),
+        )
+        Text(
+            text = when {
+                vm.settings == null -> ""
+                else -> vm.current?.label ?: stringResource(R.string.themestore_clock_other)
+            },
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        ActionRow(
+            actions = listOf(
+                ActionItem(
+                    text = stringResource(R.string.themestore_clock_preview_large),
+                    icon = Icons.Rounded.Fullscreen,
+                    enabled = dynamicSize,
+                    selected = showLarge,
+                    onClick = { large = true },
+                ),
+                ActionItem(
+                    text = stringResource(R.string.themestore_clock_preview_small),
+                    icon = Icons.Rounded.FullscreenExit,
+                    selected = !showLarge,
+                    onClick = { large = false },
+                ),
+            ),
+            modifier = Modifier.widthIn(max = 360.dp),
+        )
+    }
+}
+
+@Composable
+private fun ClockOptions(vm: ClockStyleViewModel, modifier: Modifier) {
+    PreferenceScreen(modifier) {
+        StyleProgress(vm)
+        RemoveCurrentStyle(vm)
+        InstalledStyles(vm)
+        vm.settings?.let {
+            Spacer(Modifier.height(16.dp))
+            Customization(vm, it)
+        }
+        AvailableStyles(vm)
+        FooterPreference(text = stringResource(vm.style.footer))
+    }
+}
+
+@Composable
+private fun Customization(vm: ClockStyleViewModel, settings: ClockSettings) {
+    var pickColor by rememberSaveable { mutableStateOf(false) }
+    if (pickColor) {
+        ColorPickerDialog(
+            initialColor = settings.seedColor ?: MaterialTheme.colorScheme.primary.toArgb(),
+            onPick = vm::setSeedColor,
+            onReset = { vm.setSeedColor(null) },
+            onDismiss = { pickColor = false },
+        )
+    }
+    PreferenceGroup(title = stringResource(R.string.themestore_clock_customize_section)) {
+        vm.axes.forEach { axis ->
+            item {
+                AxisPreference(axis, settings.values[axis.key]) { vm.setAxis(axis, it) }
+            }
+        }
+        item {
+            Preference(
+                title = stringResource(R.string.themestore_clock_color_title),
+                summary = stringResource(
+                    if (settings.seedColor == null) R.string.themestore_clock_color_wallpaper
+                    else R.string.generic_custom_color,
+                ),
+                onClick = { pickColor = true },
+                trailing = settings.seedColor?.let { { Swatch(it, selected = false, size = 32) } },
+            )
+        }
+        item {
+            SwitchPreference(
+                title = stringResource(R.string.themestore_clock_dynamic_size_title),
+                summary = stringResource(R.string.themestore_clock_large_summary),
+                checked = settings.dynamicSize,
+                onCheckedChange = vm::setDynamicSize,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AxisPreference(axis: ClockAxis, value: Float?, onChange: (Float) -> Unit) {
+    val current = (value ?: axis.default).coerceIn(axis.min, axis.max)
+    val title = when (axis.key) {
+        ClockRepository.AXIS_SCALE -> stringResource(R.string.themestore_clock_size_title)
+        AXIS_WEIGHT -> stringResource(R.string.themestore_clock_weight_title)
+        AXIS_WIDTH -> stringResource(R.string.themestore_clock_width_title)
+        else -> axis.name
+    }
+    if (axis.toggle) {
+        SwitchPreference(
+            title = title,
+            checked = current == axis.max,
+            onCheckedChange = { onChange(if (it) axis.max else axis.min) },
+        )
+    } else {
+        SliderPreference(
+            title = title,
+            value = current.roundToInt(),
+            range = axis.min.roundToInt()..axis.max.roundToInt(),
+            onValueChange = { onChange(it.toFloat()) },
+            valueLabel = { if (axis.key == ClockRepository.AXIS_SCALE) "$it%" else "$it" },
+            defaultValue = axis.default.roundToInt(),
+        )
+    }
+}

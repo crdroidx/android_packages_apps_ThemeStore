@@ -66,7 +66,7 @@ abstract class OverlayStyleActivity : ThemeStoreActivity() {
 
     protected abstract val viewModelClass: Class<out OverlayStyleViewModel>
 
-    private val viewModel by lazy { ViewModelProvider(this)[viewModelClass] }
+    protected val viewModel by lazy { ViewModelProvider(this)[viewModelClass] }
 
     @Composable
     override fun Screen() {
@@ -201,15 +201,15 @@ internal class OverlayCatalog(private val style: OverlayStyle) {
     }
 }
 
-internal class OverlayRepository(context: Context, private val style: OverlayStyle) {
+internal open class OverlayRepository(context: Context, private val style: OverlayStyle) {
 
-    private val context = context.applicationContext
+    protected val context = context.applicationContext
     private val catalog = OverlayCatalog(style)
     private val main = style.parts.first()
     val defaultKey: String = main.target
     private val engineKeys = style.parts.map { it.category } +
         if (style.themeEngine) listOf(style.id, "statusbar_" + style.id) else emptyList()
-    private val pm = this.context.packageManager
+    protected val pm = this.context.packageManager
     private val themeUtils = ThemeUtils.getInstance(this.context)
     private val previewDir = File(this.context.cacheDir, style.id + "_previews")
     private val downloadDir = File(this.context.filesDir, style.id + "_downloads")
@@ -231,11 +231,11 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
 
     fun savedCatalog(): List<OverlayCatalog.Entry>? = catalog.saved(catalogFile)
 
-    fun installed(): List<String> =
+    open fun installed(): List<String> =
         themeUtils.getOverlayPackagesForCategory(main.category, main.target)
             .filter { versionCode(it) != null }
 
-    fun applied(): String {
+    open fun applied(): String {
         if (!style.themeEngine) {
             return themeUtils.getOverlayInfos(main.category, main.target)
                 .firstOrNull { it.isEnabled }?.packageName ?: defaultKey
@@ -277,14 +277,14 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
         }.getOrDefault(false)
     }
 
-    fun icons(key: String): List<ImageBitmap>? {
+    open fun icons(key: String): List<ImageBitmap>? {
         val res = runCatching {
             if (key == defaultKey) baseResources else pm.getResourcesForApplication(key)
         }.getOrNull() ?: return null
         return runCatching { render(source(res, key)) }.getOrNull()
     }
 
-    fun archiveIcons(apk: File): List<ImageBitmap>? = runCatching {
+    open fun archiveIcons(apk: File): List<ImageBitmap>? = runCatching {
         archiveSource(apk)?.let(::render)
     }.getOrNull()
 
@@ -396,7 +396,7 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
                 session.commit(sender)
             }
         }
-        return ok && awaitOverlay(info)
+        return ok && awaitInstalled(info)
     }
 
     suspend fun uninstall(key: String): Boolean {
@@ -405,12 +405,12 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
             val ok = awaitStatus(action("UNINSTALLED"), pkg.hashCode()) { sender ->
                 pm.packageInstaller.uninstall(pkg, sender)
             }
-            if (ok) awaitOverlayGone(part, pkg)
+            if (ok) awaitRemoved(part, pkg)
             ok
         }
     }
 
-    fun apply(key: String): Boolean = try {
+    open fun apply(key: String): Boolean = try {
         style.parts.forEach { part ->
             themeUtils.setOverlayEnabled(part.category, packageFor(part, key) ?: part.target,
                 part.target)
@@ -455,7 +455,7 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
     }
 
     // OverlayManager learns about a new package a moment after the install finishes.
-    private suspend fun awaitOverlay(apk: OverlayCatalog.Apk): Boolean {
+    protected open suspend fun awaitInstalled(apk: OverlayCatalog.Apk): Boolean {
         repeat(OVERLAY_WAIT_STEPS) {
             val infos = themeUtils.getOverlayInfos(apk.category, apk.target)
             if (infos.any { it.packageName == apk.packageName }) return true
@@ -464,7 +464,7 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
         return false
     }
 
-    private suspend fun awaitOverlayGone(part: OverlayPart, pkg: String) {
+    protected open suspend fun awaitRemoved(part: OverlayPart, pkg: String) {
         repeat(OVERLAY_WAIT_STEPS) {
             val infos = themeUtils.getOverlayInfos(part.category, part.target)
             if (infos.none { it.packageName == pkg }) return
@@ -504,7 +504,7 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
     private fun render(source: PreviewSource): List<ImageBitmap>? =
         style.preview.render(source, previewSize())?.map { it.asImageBitmap() }
 
-    private fun previewSize() =
+    protected fun previewSize() =
         (ICON_DP * style.preview.scale * context.resources.displayMetrics.density).toInt()
 
     companion object {
@@ -549,7 +549,7 @@ abstract class OverlayStyleViewModel(
 ) : AndroidViewModel(application) {
 
     private val app: Context = application
-    private val repo = OverlayRepository(application, style)
+    internal val repo = createRepository(application)
     private val previews = Collections.synchronizedMap(HashMap<String, List<ImageBitmap>?>())
     private var catalog: List<OverlayCatalog.Entry>? = null
     // False while only the catalog saved by an earlier visit is known.
@@ -572,6 +572,11 @@ abstract class OverlayStyleViewModel(
 
     internal val current: OverlayOption?
         get() = installed.firstOrNull { it.key == applied }
+
+    internal open fun createRepository(context: Context) = OverlayRepository(context, style)
+
+    // Called after the lists and the applied style are up to date.
+    protected open suspend fun onRebuilt() {}
 
     fun refresh(reloadCatalog: Boolean = false) {
         viewModelScope.launch {
@@ -637,6 +642,7 @@ abstract class OverlayStyleViewModel(
         applied = current
         installed = list
         available = online
+        onRebuilt()
     }
 
     private fun loadPreviews() {

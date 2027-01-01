@@ -100,99 +100,114 @@ private const val MIN_PLAY_MS = 5000L
 
 @Composable
 internal fun OverlayStyleContent(vm: OverlayStyleViewModel) {
-    CompositionLocalProvider(
-        LocalTintPreviews provides vm.style.preview.tinted,
-        LocalPreviewScale provides vm.style.preview.scale,
-    ) {
-        OverlayStyleScreen(vm)
+    OverlayStyleScope(vm) {
+        PreferenceScreen {
+            CurrentStyleCard(
+                title = stringResource(vm.style.currentLabel),
+                label = vm.current?.label ?: stringResource(R.string.generic_default),
+                icons = vm.current?.icons,
+                play = vm.player(vm.current),
+            )
+            StyleProgress(vm)
+            RemoveCurrentStyle(vm)
+            InstalledStyles(vm)
+            AvailableStyles(vm)
+            FooterPreference(text = stringResource(vm.style.footer))
+        }
     }
 }
 
 @Composable
-private fun OverlayStyleScreen(vm: OverlayStyleViewModel) {
+internal fun OverlayStyleScope(vm: OverlayStyleViewModel, content: @Composable () -> Unit) {
+    CompositionLocalProvider(
+        LocalTintPreviews provides vm.style.preview.tinted,
+        LocalPreviewScale provides vm.style.preview.scale,
+    ) {
+        OverlayDialogs(vm)
+        content()
+    }
+}
+
+@Composable
+internal fun StyleProgress(vm: OverlayStyleViewModel) {
     val busy = vm.busy
     val busyLabel = (vm.installed + vm.available).firstOrNull { it.key == busy?.key }?.label
-
-    OverlayDialogs(vm)
-
-    PreferenceScreen {
-        val current = vm.current
-        CurrentStyleCard(
-            title = stringResource(vm.style.currentLabel),
-            label = current?.label ?: stringResource(R.string.generic_default),
-            icons = current?.icons,
-            play = vm.player(current),
+    AnimatedSection(visible = busy != null && busyLabel != null) {
+        BusyBanner(
+            text = stringResource(
+                when (busy) {
+                    is OverlayBusy.Downloading -> R.string.themestore_downloading
+                    is OverlayBusy.Installing -> R.string.themestore_installing
+                    is OverlayBusy.Removing -> R.string.themestore_removing
+                    else -> R.string.themestore_applying
+                },
+                busyLabel.orEmpty(),
+            ),
+            modifier = Modifier.padding(top = 12.dp),
         )
+    }
+}
 
-        AnimatedSection(visible = busy != null && busyLabel != null) {
-            BusyBanner(
-                text = stringResource(
-                    when (busy) {
-                        is OverlayBusy.Downloading -> R.string.themestore_downloading
-                        is OverlayBusy.Installing -> R.string.themestore_installing
-                        is OverlayBusy.Removing -> R.string.themestore_removing
-                        else -> R.string.themestore_applying
-                    },
-                    busyLabel.orEmpty(),
-                ),
-                modifier = Modifier.padding(top = 12.dp),
-            )
-        }
+@Composable
+internal fun RemoveCurrentStyle(vm: OverlayStyleViewModel) {
+    val current = vm.current ?: return
+    if (!current.removable) return
+    Spacer(Modifier.height(8.dp))
+    ActionRow(
+        listOf(
+            ActionItem(
+                text = stringResource(R.string.generic_remove),
+                icon = Icons.Rounded.DeleteOutline,
+                enabled = vm.busy == null,
+                onClick = { vm.confirmRemove(current) },
+            ),
+        ),
+    )
+}
 
-        if (current != null && current.removable) {
-            Spacer(Modifier.height(8.dp))
-            ActionRow(
-                listOf(
-                    ActionItem(
-                        text = stringResource(R.string.generic_remove),
-                        icon = Icons.Rounded.DeleteOutline,
-                        enabled = busy == null,
-                        onClick = { vm.confirmRemove(current) },
-                    ),
-                ),
-            )
-        }
+@Composable
+internal fun InstalledStyles(vm: OverlayStyleViewModel) {
+    Spacer(Modifier.height(24.dp))
+    SectionLabel(stringResource(R.string.themestore_on_device_section))
+    StyleGrid(
+        options = vm.installed,
+        applied = vm.applied,
+        busyKey = vm.busy?.key,
+        enabled = vm.busy == null,
+        onClick = vm::onOptionClicked,
+        onLongClick = vm::confirmRemove,
+    )
+}
 
-        Spacer(Modifier.height(24.dp))
-        SectionLabel(stringResource(R.string.themestore_on_device_section))
-        StyleGrid(
-            options = vm.installed,
+@Composable
+internal fun AvailableStyles(vm: OverlayStyleViewModel) {
+    val busy = vm.busy
+    Spacer(Modifier.height(24.dp))
+    SectionLabel(stringResource(R.string.themestore_available_section))
+    val loading = vm.loading && vm.available.isEmpty()
+    if (vm.catalogFailed && !loading) {
+        CatalogErrorCard(
+            enabled = busy == null,
+            onRetry = { vm.refresh(reloadCatalog = true) },
+        )
+        if (vm.available.isNotEmpty()) Spacer(Modifier.height(8.dp))
+    }
+    when {
+        loading -> LoadingBox(Modifier.padding(vertical = 48.dp))
+        vm.available.isEmpty() && !vm.catalogFailed -> Text(
+            text = stringResource(R.string.themestore_all_installed),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        vm.available.isNotEmpty() -> StyleGrid(
+            options = vm.available,
             applied = vm.applied,
             busyKey = busy?.key,
             enabled = busy == null,
             onClick = vm::onOptionClicked,
-            onLongClick = vm::confirmRemove,
+            onLongClick = {},
         )
-
-        Spacer(Modifier.height(24.dp))
-        SectionLabel(stringResource(R.string.themestore_available_section))
-        val loading = vm.loading && vm.available.isEmpty()
-        if (vm.catalogFailed && !loading) {
-            CatalogErrorCard(
-                enabled = busy == null,
-                onRetry = { vm.refresh(reloadCatalog = true) },
-            )
-            if (vm.available.isNotEmpty()) Spacer(Modifier.height(8.dp))
-        }
-        when {
-            loading -> LoadingBox(Modifier.padding(vertical = 48.dp))
-            vm.available.isEmpty() && !vm.catalogFailed -> Text(
-                text = stringResource(R.string.themestore_all_installed),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
-            vm.available.isNotEmpty() -> StyleGrid(
-                options = vm.available,
-                applied = vm.applied,
-                busyKey = busy?.key,
-                enabled = busy == null,
-                onClick = vm::onOptionClicked,
-                onLongClick = {},
-            )
-        }
-
-        FooterPreference(text = stringResource(vm.style.footer))
     }
 }
 
