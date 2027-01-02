@@ -163,6 +163,7 @@ private class PreviewSession(private val context: Context) {
                 putBundle("clock_style", Bundle().apply {
                     clock.values.forEach { (key, value) -> putFloat(key, value) }
                 })
+                putString("clock_info", clock.info.toSetting())
                 clock.seedColor?.let { putInt("seed_color", it) }
                 colors?.let { putParcelable("wallpaper_colors", it) }
             }

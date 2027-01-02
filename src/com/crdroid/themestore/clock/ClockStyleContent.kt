@@ -175,6 +175,11 @@ private fun ClockOptions(vm: ClockStyleViewModel, modifier: Modifier) {
         vm.settings?.let {
             Spacer(Modifier.height(16.dp))
             Customization(vm, it)
+            // Only style packs can show more than the time.
+            if (it.version != null) {
+                Spacer(Modifier.height(16.dp))
+                InfoOptions(vm, it.info)
+            }
         }
         AvailableStyles(vm)
         FooterPreference(text = stringResource(vm.style.footer))
@@ -218,6 +223,37 @@ private fun Customization(vm: ClockStyleViewModel, settings: ClockSettings) {
             )
         }
     }
+}
+
+@Composable
+private fun InfoOptions(vm: ClockStyleViewModel, info: Set<ClockInfo>) {
+    PreferenceGroup(title = stringResource(R.string.themestore_clock_info_section)) {
+        ClockInfo.entries.forEach { item ->
+            item {
+                SwitchPreference(
+                    title = stringResource(
+                        when (item) {
+                            ClockInfo.MEDIA -> R.string.themestore_clock_info_media_title
+                            ClockInfo.CALENDAR -> R.string.themestore_clock_info_calendar_title
+                            ClockInfo.ALARM -> R.string.themestore_clock_info_alarm_title
+                            ClockInfo.WEATHER -> R.string.themestore_clock_info_weather_title
+                        },
+                    ),
+                    summary = stringResource(
+                        when (item) {
+                            ClockInfo.MEDIA -> R.string.themestore_clock_info_media_summary
+                            ClockInfo.CALENDAR -> R.string.themestore_clock_info_calendar_summary
+                            ClockInfo.ALARM -> R.string.themestore_clock_info_alarm_summary
+                            ClockInfo.WEATHER -> R.string.themestore_clock_info_weather_summary
+                        },
+                    ),
+                    checked = item in info,
+                    onCheckedChange = { vm.setInfo(item, it) },
+                )
+            }
+        }
+    }
+    FooterPreference(text = stringResource(R.string.themestore_clock_info_footer))
 }
 
 @Composable

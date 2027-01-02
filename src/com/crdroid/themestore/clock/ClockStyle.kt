@@ -86,8 +86,19 @@ internal data class ClockSettings(
     val seedColor: Int?,
     val values: Map<String, Float>,
     val dynamicSize: Boolean,
+    val info: Set<ClockInfo>,
     val version: Long?,
 )
+
+// What a style pack can show below the time, as SystemUI names it. The first available one is used.
+internal enum class ClockInfo(val key: String) {
+    MEDIA("media"),
+    CALENDAR("calendar"),
+    ALARM("alarm"),
+    WEATHER("weather"),
+}
+
+internal fun Set<ClockInfo>.toSetting() = sorted().joinToString(",") { it.key }
 
 internal class ClockRepository(context: Context, style: OverlayStyle) :
     OverlayRepository(context, style) {
@@ -135,6 +146,7 @@ internal class ClockRepository(context: Context, style: OverlayStyle) :
             values = readAxes(json),
             dynamicSize = Settings.Secure.getIntForUser(context.contentResolver,
                 Settings.Secure.LOCKSCREEN_USE_DOUBLE_LINE_CLOCK, 1, UserHandle.USER_CURRENT) != 0,
+            info = readInfo(),
             version = if (isPack(id)) versionCode(id) else null,
         )
     }
@@ -157,6 +169,18 @@ internal class ClockRepository(context: Context, style: OverlayStyle) :
         Settings.Secure.putIntForUser(context.contentResolver,
             Settings.Secure.LOCKSCREEN_USE_DOUBLE_LINE_CLOCK, if (enabled) 1 else 0,
             UserHandle.USER_CURRENT)
+    }
+
+    fun setInfo(info: Set<ClockInfo>) {
+        Settings.Secure.putStringForUser(context.contentResolver,
+            Settings.Secure.LOCK_SCREEN_CLOCK_INFO, info.toSetting(), UserHandle.USER_CURRENT)
+    }
+
+    private fun readInfo(): Set<ClockInfo> {
+        val keys = Settings.Secure.getStringForUser(context.contentResolver,
+            Settings.Secure.LOCK_SCREEN_CLOCK_INFO, UserHandle.USER_CURRENT)
+            ?.split(',') ?: return setOf(ClockInfo.WEATHER)
+        return ClockInfo.entries.filterTo(mutableSetOf()) { it.key in keys }
     }
 
     // What the pack lets users change, as SystemUI reads it.
@@ -299,6 +323,12 @@ class ClockStyleViewModel(application: Application) : OverlayStyleViewModel(appl
 
     internal fun setDynamicSize(enabled: Boolean) =
         update({ it.copy(dynamicSize = enabled) }) { clocks.setDynamicSize(enabled) }
+
+    internal fun setInfo(item: ClockInfo, enabled: Boolean) {
+        val old = settings?.info ?: return
+        val info = if (enabled) old + item else old - item
+        update({ it.copy(info = info) }) { clocks.setInfo(info) }
+    }
 
     private fun update(change: (ClockSettings) -> ClockSettings, write: () -> Unit) {
         settings = settings?.let(change)
