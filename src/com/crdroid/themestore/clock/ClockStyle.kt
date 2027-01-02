@@ -189,8 +189,8 @@ internal class ClockRepository(context: Context, style: OverlayStyle) :
         return runCatching {
             val bytes = pm.getResourcesForApplication(key).assets.open("clock.json")
                 .use { it.readNBytes(MAX_SPEC_BYTES) }
-            val array = JSONObject(String(bytes, Charsets.UTF_8)).optJSONArray(KEY_AXES)
-                ?: JSONArray()
+            val spec = JSONObject(String(bytes, Charsets.UTF_8))
+            val array = spec.optJSONArray(KEY_AXES) ?: JSONArray()
             val declared = (0 until array.length()).map { i ->
                 val o = array.getJSONObject(i)
                 val min = o.getDouble("min").toFloat()
@@ -200,8 +200,9 @@ internal class ClockRepository(context: Context, style: OverlayStyle) :
                     o.optDouble("value", min.toDouble()).toFloat().coerceIn(min, max),
                     o.optBoolean("toggle"))
             }
-            if (declared.any { it.key == AXIS_SCALE }) declared
-            else listOf(ClockAxis(AXIS_SCALE, "", 70f, 130f, 100f, false)) + declared
+            // SystemUI adds these to every clock they apply to.
+            val common = listOf(ClockAxis(AXIS_SCALE, "", 70f, 130f, 100f, false)) + dateAxes(spec)
+            common.filter { axis -> declared.none { it.key == axis.key } } + declared
         }.onFailure { Log.w(TAG, "Can't read $key", it) }.getOrDefault(emptyList())
     }
 
@@ -277,6 +278,8 @@ internal class ClockRepository(context: Context, style: OverlayStyle) :
 
     companion object {
         const val AXIS_SCALE = "scale"
+        const val AXIS_DATE_SIZE = "dateSize"
+        const val AXIS_DATE_BELOW = "dateBelow"
 
         private const val TAG = "ClockRepository"
         private const val ACTION_CLOCK_STYLE = "com.android.systemui.action.CLOCK_STYLE"
@@ -290,6 +293,51 @@ internal class ClockRepository(context: Context, style: OverlayStyle) :
         private const val MAX_SPEC_BYTES = 256 * 1024
         private const val PACK_WAIT_MS = 1500L
     }
+}
+
+private val TIME_SOURCES = listOf("time", "words", "amPm")
+
+// Same rules as StyleNode in SystemUI.
+private fun dateAxes(spec: JSONObject): List<ClockAxis> {
+    val faces = listOf(spec.getJSONObject("large"), spec.getJSONObject("small"))
+    return listOfNotNull(
+        ClockAxis(ClockRepository.AXIS_DATE_SIZE, "", 60f, 150f, 100f, false)
+            .takeIf { faces.any { it.hasDateText() } },
+        faces.firstNotNullOfOrNull { it.isDateBelow() }?.let {
+            ClockAxis(ClockRepository.AXIS_DATE_BELOW, "", 0f, 1f, if (it) 1f else 0f, true)
+        },
+    )
+}
+
+private fun JSONObject.children(): List<JSONObject> {
+    val array = optJSONArray("children") ?: return emptyList()
+    return List(array.length()) { array.getJSONObject(it) }
+}
+
+private fun JSONObject.hasTime(): Boolean = when (getString("type")) {
+    "text", "dots" -> TIME_SOURCES.any { has(it) }
+    "analog" -> true
+    else -> children().any { it.hasTime() }
+}
+
+private fun JSONObject.hasDate(): Boolean = when (getString("type")) {
+    "text", "dots" -> has("date")
+    else -> children().any { it.hasDate() }
+}
+
+private fun JSONObject.hasDateText(): Boolean =
+    if (getString("type") == "text") has("date") else children().any { it.hasDateText() }
+
+// Whether the date is below the time, or null if it can't move.
+private fun JSONObject.isDateBelow(): Boolean? {
+    val children = children()
+    if (getString("type") == "column" && optDouble("gap", 0.0) >= 0 &&
+        children.any { it.hasTime() }) {
+        val date = children.indices.filter { children[it].hasDate() && !children[it].hasTime() }
+            .singleOrNull()
+        if (date != null && (date == 0 || date == children.lastIndex)) return date > 0
+    }
+    return children.firstNotNullOfOrNull { it.isDateBelow() }
 }
 
 class ClockStyleViewModel(application: Application) : OverlayStyleViewModel(application, STYLE) {

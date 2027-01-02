@@ -55,6 +55,7 @@ import kotlin.math.roundToInt
 
 private const val AXIS_WEIGHT = "wght"
 private const val AXIS_WIDTH = "wdth"
+private val PERCENT_AXES = setOf(ClockRepository.AXIS_SCALE, ClockRepository.AXIS_DATE_SIZE)
 
 @Composable
 internal fun ClockStyleContent(vm: ClockStyleViewModel) {
@@ -261,6 +262,8 @@ private fun AxisPreference(axis: ClockAxis, value: Float?, onChange: (Float) -> 
     val current = (value ?: axis.default).coerceIn(axis.min, axis.max)
     val title = when (axis.key) {
         ClockRepository.AXIS_SCALE -> stringResource(R.string.themestore_clock_size_title)
+        ClockRepository.AXIS_DATE_SIZE -> stringResource(R.string.themestore_clock_date_size_title)
+        ClockRepository.AXIS_DATE_BELOW -> stringResource(R.string.themestore_clock_date_below_title)
         AXIS_WEIGHT -> stringResource(R.string.themestore_clock_weight_title)
         AXIS_WIDTH -> stringResource(R.string.themestore_clock_width_title)
         else -> axis.name
@@ -277,7 +280,7 @@ private fun AxisPreference(axis: ClockAxis, value: Float?, onChange: (Float) -> 
             value = current.roundToInt(),
             range = axis.min.roundToInt()..axis.max.roundToInt(),
             onValueChange = { onChange(it.toFloat()) },
-            valueLabel = { if (axis.key == ClockRepository.AXIS_SCALE) "$it%" else "$it" },
+            valueLabel = { if (axis.key in PERCENT_AXES) "$it%" else "$it" },
             defaultValue = axis.default.roundToInt(),
         )
     }
