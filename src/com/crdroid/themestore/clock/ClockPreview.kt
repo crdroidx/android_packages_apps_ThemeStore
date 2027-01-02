@@ -165,6 +165,7 @@ private class PreviewSession(private val context: Context) {
                 })
                 putString("clock_info", clock.info.toSetting())
                 clock.seedColor?.let { putInt("seed_color", it) }
+                putBoolean("clock_system_colors", true)
                 colors?.let { putParcelable("wallpaper_colors", it) }
             }
         }
