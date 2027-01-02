@@ -13,8 +13,11 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.Message
+import android.os.Messenger
 import android.util.Log
 import android.util.Size
 import android.view.Display
@@ -22,7 +25,10 @@ import android.view.SurfaceControlViewHost.SurfacePackage
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,10 +38,16 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect as ComposeRect
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
@@ -43,9 +55,17 @@ import kotlinx.coroutines.withContext
 
 private const val TAG = "ClockPreview"
 
-/** The real lock screen, drawn by SystemUI with the given clock over the user's wallpaper. */
+/**
+ * The real lock screen, drawn by SystemUI with the given clock over the user's wallpaper.
+ * Style packs can be dragged, [onMoved] gets the axes with their new position.
+ */
 @Composable
-internal fun ClockPreview(settings: ClockSettings?, large: Boolean, modifier: Modifier = Modifier) {
+internal fun ClockPreview(
+    settings: ClockSettings?,
+    large: Boolean,
+    onMoved: (Map<String, Float>) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val radius = with(LocalDensity.current) { 24.dp.toPx() }
     // Phones use their lock screen in portrait, whichever way this page is turned.
@@ -70,11 +90,14 @@ internal fun ClockPreview(settings: ClockSettings?, large: Boolean, modifier: Mo
             val wallpaper = withContext(Dispatchers.IO) { loadWallpaper(context) }
             view.drawBackground(wallpaper.bitmap)
             snapshotFlow { request }.filterNotNull().distinctUntilChanged().collect { clock ->
+                // It was dragged there
+                if (clock == session.shown) return@collect
                 withContext(Dispatchers.IO) {
                     session.open(token, displayId, size, portrait, clock, wallpaper.colors)
                 }?.let {
                     view.setChildSurfacePackage(it)
                     session.showClock(showLarge)
+                    session.watchClock()
                 }
             }
         } finally {
@@ -83,10 +106,50 @@ internal fun ClockPreview(settings: ClockSettings?, large: Boolean, modifier: Mo
     }
     LaunchedEffect(session, large) { session.showClock(large) }
 
-    AndroidView(
-        factory = { view },
-        modifier = modifier.aspectRatio(aspect, matchHeightConstraintsFirst = true),
-    )
+    val moved by rememberUpdatedState(onMoved)
+    val movable = settings?.version != null
+    val haptic = LocalHapticFeedback.current
+    var stops by remember(large) { mutableStateOf<ClockStops?>(null) }
+    var showHint by remember(context) { mutableStateOf(!wasDragged(context)) }
+    val drag = if (!movable) Modifier else Modifier.pointerInput(session, large) {
+        var current: ClockDrag? = null
+        fun end() {
+            current?.end()
+            current = null
+            stops = null
+        }
+        detectDragGestures(
+            onDragStart = {
+                if (showHint) {
+                    showHint = false
+                    setDragged(context)
+                }
+                current = request?.let { clock ->
+                    ClockDrag(session, clock, large, onStops = {
+                        val old = stops
+                        stops = it
+                        if (old != null &&
+                            (it.x != null && it.x != old.x || it.y != null && it.y != old.y)) {
+                            haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        }
+                    }) { moved(it) }
+                }
+            },
+            onDragEnd = { end() },
+            onDragCancel = { end() },
+        ) { change, amount ->
+            change.consume()
+            val bounds = this@pointerInput.size
+            current?.move(Offset(amount.x / bounds.width, amount.y / bounds.height))
+        }
+    }
+
+    Box(modifier.aspectRatio(aspect, matchHeightConstraintsFirst = true).then(drag)) {
+        AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+        if (movable) {
+            ClockDragOverlay(session.bounds?.takeIf { it.large == large }, stops, showHint)
+        }
+    }
 }
 
 // Looks at the whole screen, as the window can be smaller.
@@ -139,9 +202,73 @@ private class PreviewSurface(context: Context) : SurfaceView(context), SurfaceHo
     }
 }
 
+// SystemUI knows how far the clock can go, and answers every move with its position.
+private class ClockDrag(
+    private val session: PreviewSession,
+    settings: ClockSettings,
+    private val large: Boolean,
+    private val onStops: (ClockStops) -> Unit,
+    private val onMoved: (Map<String, Float>) -> Unit,
+) {
+    private val axes = positionAxes(large)
+    private val startX = (settings.values[axes.first] ?: 0f) / 100f
+    private val startY = (settings.values[axes.second] ?: 0f) / 100f
+    private val replies = Messenger(Handler(Looper.getMainLooper()) { onReply(it.data) })
+    private var distance = Offset.Zero
+    private var waiting = 0
+    private var ended = false
+    private var position: Map<String, Float>? = null
+
+    fun move(amount: Offset) {
+        distance += amount
+        if (session.moveClock(startX, startY, distance, replies)) waiting++
+    }
+
+    fun end() {
+        ended = true
+        finish()
+    }
+
+    private fun onReply(data: Bundle): Boolean {
+        waiting--
+        val x = data.getFloat("clock_x")
+        val y = data.getFloat("clock_y")
+        position = mapOf(
+            axes.first to (x * 100f).roundToInt().toFloat(),
+            axes.second to (y * 100f).roundToInt().toFloat(),
+        )
+        if (!ended) onStops(clockStops(x, y, large))
+        finish()
+        return true
+    }
+
+    private fun finish() {
+        if (!ended || waiting > 0) return
+        val axes = position ?: return
+        // The preview is there already, don't open it again
+        session.shown = session.shown?.let { it.copy(values = it.values + axes) }
+        onMoved(axes)
+    }
+}
+
 // Keeps one preview open in SystemUI. Opening another for the same surface replaces it.
 private class PreviewSession(private val context: Context) {
     @Volatile private var callback: Message? = null
+    @Volatile var shown: ClockSettings? = null
+
+    // Null until SystemUI tells where the clock is.
+    var bounds by mutableStateOf<ClockBounds?>(null)
+        private set
+
+    private val watcher = Messenger(Handler(Looper.getMainLooper()) { message ->
+        message.data.getFloatArray("clock_bounds")?.takeIf { it.size == 4 }?.let {
+            bounds = ClockBounds(
+                ComposeRect(it[0], it[1], it[2], it[3]),
+                message.data.getString("clock_size") == CLOCK_SIZE_LARGE,
+            )
+        }
+        true
+    })
 
     fun open(
         token: IBinder,
@@ -171,6 +298,7 @@ private class PreviewSession(private val context: Context) {
         }
         val result = context.contentResolver.call(AUTHORITY, "get_preview", null, request)
         callback = result?.getParcelable("callback", Message::class.java)
+        shown = clock
         result?.getParcelable("surface_package", SurfacePackage::class.java)
     } catch (e: Exception) {
         Log.w(TAG, "Preview unavailable", e)
@@ -180,24 +308,46 @@ private class PreviewSession(private val context: Context) {
     fun showClock(large: Boolean) = send(Message.obtain().apply {
         what = MESSAGE_CLOCK_SIZE
         data = Bundle().apply {
-            putString("clock_size", if (large) "clock_size_dynamic" else "clock_size_small")
+            putString("clock_size", if (large) CLOCK_SIZE_LARGE else "clock_size_small")
         }
     })
+
+    fun watchClock() = send(Message.obtain().apply {
+        what = MESSAGE_WATCH_CLOCK
+        replyTo = watcher
+    })
+
+    // The distance is a fraction of the preview size.
+    fun moveClock(x: Float, y: Float, distance: Offset, replies: Messenger): Boolean =
+        send(Message.obtain().apply {
+            what = MESSAGE_MOVE_CLOCK
+            replyTo = replies
+            data = Bundle().apply {
+                putFloat("clock_x", x)
+                putFloat("clock_y", y)
+                putFloat("drag_x", distance.x)
+                putFloat("drag_y", distance.y)
+            }
+        })
 
     // Any unknown message ends the preview.
     fun close() {
         send(Message.obtain())
         callback = null
+        shown = null
+        bounds = null
     }
 
-    private fun send(message: Message) {
-        runCatching { callback?.replyTo?.send(message) }
-            .onFailure { Log.w(TAG, "Preview is gone", it) }
-    }
+    private fun send(message: Message): Boolean = runCatching {
+        callback?.replyTo?.send(message) != null
+    }.onFailure { Log.w(TAG, "Preview is gone", it) }.getOrDefault(false)
 
     private companion object {
         const val AUTHORITY = "com.android.systemui.customization"
         const val MESSAGE_CLOCK_SIZE = 1119
+        const val MESSAGE_MOVE_CLOCK = 1120
+        const val MESSAGE_WATCH_CLOCK = 1121
+        const val CLOCK_SIZE_LARGE = "clock_size_dynamic"
         const val CLOCK_ATLAS = "DIGITAL_CLOCK_ATLAS"
     }
 }

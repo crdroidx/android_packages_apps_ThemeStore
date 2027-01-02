@@ -138,7 +138,7 @@ internal object PreferenceShapes {
 
 enum class ChipTone { Positive, Warning, Negative, Neutral }
 
-private val LocalPreferenceShape = compositionLocalOf<Shape> { PreferenceShapes.single }
+internal val LocalPreferenceShape = compositionLocalOf<Shape> { PreferenceShapes.single }
 
 @Composable
 internal fun rememberClickSound(): () -> Unit {

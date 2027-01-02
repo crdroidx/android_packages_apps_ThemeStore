@@ -88,7 +88,20 @@ internal data class ClockSettings(
     val dynamicSize: Boolean,
     val info: Set<ClockInfo>,
     val version: Long?,
-)
+) {
+    val isMoved get() = ClockRepository.POSITION_AXES.any { (values[it] ?: 0f) != 0f }
+}
+
+// The axes that keep where a clock was moved to, as percentages of the room it has.
+internal fun positionAxes(large: Boolean) =
+    if (large) ClockRepository.AXIS_LARGE_X to ClockRepository.AXIS_LARGE_Y
+    else ClockRepository.AXIS_SMALL_X to ClockRepository.AXIS_SMALL_Y
+
+// How the lines of a clock are aligned, in the order of SystemUI's values.
+internal enum class ClockAlign { AUTO, START, CENTER, END }
+
+internal fun alignAxis(large: Boolean) =
+    if (large) ClockRepository.AXIS_LARGE_ALIGN else ClockRepository.AXIS_SMALL_ALIGN
 
 // What a style pack can show below the time, as SystemUI names it. The first available one is used.
 internal enum class ClockInfo(val key: String) {
@@ -151,9 +164,9 @@ internal class ClockRepository(context: Context, style: OverlayStyle) :
         )
     }
 
-    fun setAxis(key: String, value: Float): Boolean = edit { json ->
+    fun setAxes(values: Map<String, Float>): Boolean = edit { json ->
         val axes = JSONArray()
-        (readAxes(json) + (key to value)).forEach { (k, v) ->
+        (readAxes(json) + values).forEach { (k, v) ->
             axes.put(JSONObject().put("key", k).put("value", v.toDouble()))
         }
         json.put(KEY_AXES, axes)
@@ -280,6 +293,13 @@ internal class ClockRepository(context: Context, style: OverlayStyle) :
         const val AXIS_SCALE = "scale"
         const val AXIS_DATE_SIZE = "dateSize"
         const val AXIS_DATE_BELOW = "dateBelow"
+        const val AXIS_LARGE_X = "largeX"
+        const val AXIS_LARGE_Y = "largeY"
+        const val AXIS_SMALL_X = "smallX"
+        const val AXIS_SMALL_Y = "smallY"
+        const val AXIS_LARGE_ALIGN = "largeAlign"
+        const val AXIS_SMALL_ALIGN = "smallAlign"
+        val POSITION_AXES = listOf(AXIS_LARGE_X, AXIS_LARGE_Y, AXIS_SMALL_X, AXIS_SMALL_Y)
 
         private const val TAG = "ClockRepository"
         private const val ACTION_CLOCK_STYLE = "com.android.systemui.action.CLOCK_STYLE"
@@ -361,10 +381,15 @@ class ClockStyleViewModel(application: Application) : OverlayStyleViewModel(appl
         axes = newAxes
     }
 
-    internal fun setAxis(axis: ClockAxis, value: Float) =
-        update({ it.copy(values = it.values + (axis.key to value)) }) {
-            clocks.setAxis(axis.key, value)
-        }
+    internal fun setAxis(axis: ClockAxis, value: Float) = setAxes(mapOf(axis.key to value))
+
+    internal fun setAxes(values: Map<String, Float>) =
+        update({ it.copy(values = it.values + values) }) { clocks.setAxes(values) }
+
+    internal fun resetPosition() = setAxes(ClockRepository.POSITION_AXES.associateWith { 0f })
+
+    internal fun setAlign(large: Boolean, align: ClockAlign) =
+        setAxes(mapOf(alignAxis(large) to align.ordinal.toFloat()))
 
     internal fun setSeedColor(color: Int?) =
         update({ it.copy(seedColor = color) }) { clocks.setSeedColor(color) }
